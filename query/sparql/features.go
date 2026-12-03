@@ -51,6 +51,15 @@ var geometryOwnerPredicates = []string{
 	"http://www.opengis.net/ont/geosparql#hasDefaultGeometry",
 }
 
+// The GeoSPARQL predicates a geometry is serialized under. The table holds a
+// geometry only under one of these, so a scan for geometries names them and
+// lets the predicate partitioning and the file statistics skip everything
+// else, where `object_geometry IS NOT NULL` alone reads the column of every file.
+var geometrySerializationPredicates = []string{
+	"http://www.opengis.net/ont/geosparql#asWKT",
+	"http://www.opengis.net/ont/geosparql#hasSerialization",
+}
+
 // FeatureQuery selects features: one page of them, narrowed by a bounding
 // box and an rdf:type, or the one named by ID, at a snapshot of the table
 // or the current one, each carrying the predicates in Properties.
@@ -196,8 +205,26 @@ func isAbsoluteIRI(value string) bool {
 // itself the object of geo:hasGeometry or geo:hasDefaultGeometry, the feature
 // is the subject of that triple instead, so a GeoSPARQL feature is reported
 // under its own IRI and not under its geometry node's. A feature with several
-// geometries carries them as one GeometryCollection; with one, that geometry
-// as it is, since ST_Collect would wrap a lone point as a MultiPoint.
+// geometries carries them as one GeoJSON GeometryCollection; with one, that
+// geometry as it is, since ST_Collect would wrap a lone point as a MultiPoint.
+//
+// A candidate is any subject with a geometry serialization predicate, without
+// testing `object_geometry IS NOT NULL`: that test reads the geometry column of
+// every geometry in the table, which is several times the cost of the rest of
+// the scan, and the predicate already says the row is a geometry. A row whose
+// literal did not parse into a geometry is dropped when the page is read.
+//
+// The query works in two steps so that its memory is bounded by the page and
+// not by the table, since a geometry is tens of kilobytes and a table holds
+// millions. `page` picks the feature IDs alone, from the subject column and the
+// IDs of the owners, never carrying a geometry through the sort; only a bounding
+// box reads geometries there, as a boolean aggregate per feature that holds no
+// geometry. The rest of the query then reads the geometries and properties of
+// just those IDs, with a semi join the scan can push down to prune row groups:
+// the owners are looked up again for the page alone (`page_owned`) rather than
+// reusing the table-wide `owned`, which would be hashed whole a second time.
+// A feature that is itself the geometry node of another feature, a chain of
+// owners, is reported under its own IRI.
 //
 // Each requested predicate is a LEFT JOIN of the triples with that predicate,
 // grouped by subject, so a missing one is null, a single value a scalar, and
@@ -207,17 +234,72 @@ func isAbsoluteIRI(value string) bool {
 // predicate IRIs themselves as keys, which is what the response is keyed by.
 func featuresSQL(source string, query FeatureQuery) string {
 	var sql strings.Builder
-	owners := make([]string, len(geometryOwnerPredicates))
-	for i, predicate := range geometryOwnerPredicates {
-		owners[i] = "'" + escapeSQLLiteral(predicate) + "'"
+	owners := quotedList(geometryOwnerPredicates)
+	serializations := quotedList(geometrySerializationPredicates)
+
+	// candidates are the features, as IDs only; a bounding box is the one
+	// filter that has to read geometries.
+	var candidates string
+	if query.ID != "" {
+		candidates = "SELECT '" + escapeSQLLiteral(query.ID) + "' AS feature"
+	} else {
+		having := ""
+		if query.BBox != nil {
+			having = "\n\tHAVING bool_or(ST_Intersects(g.object_geometry, ST_MakeEnvelope(" + bboxArgs(*query.BBox) + ")))"
+		}
+		candidates = fmt.Sprintf(`SELECT COALESCE(owner.feature, g.subject) AS feature
+	FROM %s AS g
+	LEFT JOIN owned AS owner ON owner.geometry_subject = g.subject
+	WHERE g.predicate IN (%s)
+	GROUP BY 1%s`, source, serializations, having)
 	}
-	fmt.Fprintf(&sql, `WITH geometries AS (
-	SELECT COALESCE(owner.subject, g.subject) AS feature, g.object_geometry AS geometry
+	typed := ""
+	if query.Type != "" {
+		typed = fmt.Sprintf(`
+	WHERE EXISTS (
+		SELECT 1
+		FROM %s AS t
+		WHERE t.subject = c.feature
+			AND t.predicate = '%s'
+			AND t.object_iri = '%s'
+	)`, source, escapeSQLLiteral(RDFTypeIRI), escapeSQLLiteral(query.Type))
+	}
+	paging := ""
+	if query.ID == "" {
+		paging = fmt.Sprintf("\n\tLIMIT %d\n\tOFFSET %d", query.Limit+1, query.Offset)
+	}
+
+	fmt.Fprintf(&sql, `WITH owned AS (
+	SELECT subject AS feature, COALESCE(object_iri, object_string) AS geometry_subject
+	FROM %[1]s
+	WHERE predicate IN (%[2]s)
+),
+candidates AS (
+	%[3]s
+),
+page AS MATERIALIZED (
+	SELECT c.feature
+	FROM candidates AS c%[4]s
+	ORDER BY c.feature%[5]s
+),
+page_owned AS (
+	SELECT subject AS feature, COALESCE(object_iri, object_string) AS geometry_subject
+	FROM %[1]s
+	WHERE predicate IN (%[2]s)
+		AND subject IN (SELECT feature FROM page)
+),
+members AS (
+	SELECT feature AS subject FROM page
+	UNION
+	SELECT geometry_subject FROM page_owned
+),
+geometries AS (
+	SELECT COALESCE(owner.feature, g.subject) AS feature, g.object_geometry AS geometry
 	FROM %[1]s AS g
-	LEFT JOIN %[1]s AS owner
-		ON COALESCE(owner.object_iri, owner.object_string) = g.subject
-		AND owner.predicate IN (%[2]s)
-	WHERE g.object_geometry IS NOT NULL
+	LEFT JOIN page_owned AS owner ON owner.geometry_subject = g.subject
+	WHERE g.subject IN (SELECT subject FROM members)
+		AND g.predicate IN (%[7]s)
+		AND g.object_geometry IS NOT NULL
 ),
 grouped AS (
 	SELECT feature, LIST(geometry) AS geometries
@@ -231,40 +313,29 @@ features AS (
 SELECT
 	f.feature AS id,
 	ST_AsGeoJSON(f.geometry) AS geometry,
-	%[3]s AS properties
-FROM features AS f`, source, strings.Join(owners, ", "), propertiesObjectSQL(query.Properties))
+	%[6]s AS properties
+FROM features AS f`, source, owners, candidates, typed, paging, propertiesObjectSQL(query.Properties), serializations)
 	for i, property := range query.Properties {
 		fmt.Fprintf(&sql, `
 LEFT JOIN (
 	SELECT t.subject, LIST(%s ORDER BY t.triple_hash) AS "values"
 	FROM %s AS t
 	WHERE t.predicate = '%s'
+		AND t.subject IN (SELECT feature FROM page)
 	GROUP BY t.subject
 ) AS p%d ON p%d.subject = f.feature`, propertyValueSQL("t"), source, escapeSQLLiteral(property), i, i)
 	}
-	conditions := []string{}
-	if query.ID != "" {
-		conditions = append(conditions, "f.feature = '"+escapeSQLLiteral(query.ID)+"'")
-	} else if query.BBox != nil {
-		conditions = append(conditions, "ST_Intersects(f.geometry, ST_MakeEnvelope("+bboxArgs(*query.BBox)+"))")
-	}
-	if query.Type != "" {
-		conditions = append(conditions, fmt.Sprintf(`EXISTS (
-	SELECT 1
-	FROM %s AS t
-	WHERE t.subject = f.feature
-		AND t.predicate = '%s'
-		AND t.object_iri = '%s'
-)`, source, escapeSQLLiteral(RDFTypeIRI), escapeSQLLiteral(query.Type)))
-	}
-	if len(conditions) > 0 {
-		sql.WriteString("\nWHERE " + strings.Join(conditions, "\n\tAND "))
-	}
 	sql.WriteString("\nORDER BY f.feature")
-	if query.ID == "" {
-		fmt.Fprintf(&sql, "\nLIMIT %d\nOFFSET %d", query.Limit+1, query.Offset)
-	}
 	return sql.String()
+}
+
+// quotedList renders IRIs as the body of a SQL IN list.
+func quotedList(iris []string) string {
+	quoted := make([]string, len(iris))
+	for i, iri := range iris {
+		quoted[i] = "'" + escapeSQLLiteral(iri) + "'"
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // propertiesObjectSQL is the JSON object a feature's properties are
