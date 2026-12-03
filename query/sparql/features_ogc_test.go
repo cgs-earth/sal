@@ -23,7 +23,7 @@ func featureTriples(t *testing.T) *sql.DB {
 CREATE MACRO ST_AsGeoJSON(g) AS g;
 CREATE MACRO ST_AsText(g) AS g;
 CREATE MACRO ST_Collect(l) AS 'GEOMETRYCOLLECTION (' || array_to_string(l, ', ') || ')';
-CREATE MACRO ST_Intersects(a, b) AS a LIKE 'POINT%';
+CREATE MACRO ST_Intersects(a, b) AS a = 'POINT (1 2)';
 CREATE MACRO ST_MakeEnvelope(a, b, c, d) AS NULL;`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `CREATE TABLE triples AS SELECT * FROM (VALUES
@@ -37,8 +37,8 @@ CREATE MACRO ST_MakeEnvelope(a, b, c, d) AS NULL;`)
 	 ('_:g1', 'http://www.opengis.net/ont/geosparql#asWKT', NULL, NULL, NULL, NULL, NULL, 'POINT (1 2)', NULL, 'http://www.opengis.net/ont/geosparql#wktLiteral', NULL, 'h8'),
 	 ('http://a', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type', 'https://schema.org/Person', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'h9'),
 	 ('http://c', 'https://schema.org/birthDate', NULL, NULL, NULL, NULL, TIMESTAMP '1990-06-15 00:00:00', NULL, NULL, 'http://www.w3.org/2001/XMLSchema#dateTime', NULL, 'h10'),
-	 ('http://c', 'https://schema.org/geo', NULL, NULL, NULL, NULL, NULL, 'POLYGON ((0 0, 1 0, 1 1, 0 0))', NULL, 'http://www.opengis.net/ont/geosparql#wktLiteral', NULL, 'h11'),
-	 ('http://c', 'https://schema.org/geo', NULL, NULL, NULL, NULL, NULL, 'POINT (3 4)', NULL, 'http://www.opengis.net/ont/geosparql#wktLiteral', NULL, 'h12')
+	 ('http://c', 'http://www.opengis.net/ont/geosparql#asWKT', NULL, NULL, NULL, NULL, NULL, 'POLYGON ((0 0, 1 0, 1 1, 0 0))', NULL, 'http://www.opengis.net/ont/geosparql#wktLiteral', NULL, 'h11'),
+	 ('http://c', 'http://www.opengis.net/ont/geosparql#asWKT', NULL, NULL, NULL, NULL, NULL, 'POINT (3 4)', NULL, 'http://www.opengis.net/ont/geosparql#wktLiteral', NULL, 'h12')
 	) t(subject, predicate, object_iri, object_float, object_integer, object_byte, object_time, object_geometry, object_string, object_type, object_language, triple_hash)`)
 	require.NoError(t, err)
 	return db
@@ -75,7 +75,7 @@ func TestFeaturePropertiesKeepTheirTypesAndAreNullWhenAbsent(t *testing.T) {
 		"https://schema.org/knows",
 		"https://schema.org/active",
 		"https://schema.org/birthDate",
-		"https://schema.org/geo",
+		"http://www.opengis.net/ont/geosparql#asWKT",
 	}})
 
 	require.Len(t, rows, 2)
@@ -86,7 +86,7 @@ func TestFeaturePropertiesKeepTheirTypesAndAreNullWhenAbsent(t *testing.T) {
 		"https://schema.org/knows": ["http://b", "http://c"],
 		"https://schema.org/active": true,
 		"https://schema.org/birthDate": null,
-		"https://schema.org/geo": null
+		"http://www.opengis.net/ont/geosparql#asWKT": null
 	}`, rows[0][2])
 	require.JSONEq(t, `{
 		"https://schema.org/name": null,
@@ -95,7 +95,7 @@ func TestFeaturePropertiesKeepTheirTypesAndAreNullWhenAbsent(t *testing.T) {
 		"https://schema.org/knows": null,
 		"https://schema.org/active": null,
 		"https://schema.org/birthDate": "1990-06-15T00:00:00Z",
-		"https://schema.org/geo": ["POLYGON ((0 0, 1 0, 1 1, 0 0))", "POINT (3 4)"]
+		"http://www.opengis.net/ont/geosparql#asWKT": ["POLYGON ((0 0, 1 0, 1 1, 0 0))", "POINT (3 4)"]
 	}`, rows[1][2])
 }
 
@@ -143,7 +143,7 @@ func TestFeaturesSQLReadsASnapshotScanEverywhere(t *testing.T) {
 	sql := featuresSQL(source, FeatureQuery{Limit: 5, Properties: []string{"https://schema.org/name"}, Type: "https://schema.org/Person"})
 
 	require.NotContains(t, sql, "FROM triples")
-	require.Equal(t, 4, strings.Count(sql, source), "the geometries, their owners, the property, and the type are all read at the snapshot")
+	require.Equal(t, 6, strings.Count(sql, source), "the owners, the page's owners, the candidates, the geometries, the property, and the type are all read at the snapshot")
 	require.True(t, needsSpatial(sql))
 }
 

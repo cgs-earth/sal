@@ -11,7 +11,8 @@ The endpoint is read-only and is answered by the same DuckDB engine the SPARQL a
 ## What a feature is
 
 A **feature is an RDF subject that has a geometry**, and its `id` is the subject IRI.
-Every triple whose object is a geometry (a `geo:wktLiteral`, which `sal build` stores in the table's `object_geometry` column) makes its subject a feature.
+Every triple whose predicate is a GeoSPARQL geometry serialization, `geo:asWKT` or `geo:hasSerialization`, and whose object is a geometry (a `geo:wktLiteral`, which `sal build` stores in the table's `object_geometry` column) makes its subject a feature.
+A geometry under any other predicate is not looked for.
 
 When that subject is itself the object of `geo:hasGeometry` or `geo:hasDefaultGeometry`, the feature is the subject of *that* triple instead.
 This is the usual GeoSPARQL shape, where the geometry hangs off a blank node:
@@ -23,7 +24,7 @@ This is the usual GeoSPARQL shape, where the geometry hangs off a blank node:
 ```
 
 Here the feature is `<Denver>`, not the blank node, so its `id` is the IRI the project gave it and stays the same from one build to the next.
-A subject whose geometry is on itself, say `<X> schema:geo "POINT(1 2)"^^gsp:wktLiteral`, is its own feature.
+A subject whose geometry is on itself, say `<X> gsp:asWKT "POINT(1 2)"^^gsp:wktLiteral`, is its own feature.
 
 A feature with **several geometries** carries them as one `GeometryCollection`; with one, that geometry as it is.
 The coordinate reference system is always `CRS84` (WGS 84 longitude/latitude), which is what the table stores.
@@ -100,6 +101,7 @@ Values keep their type from the table's typed object columns: an `xsd:integer` o
 
 Up to 50 predicates can be requested.
 Each one is a join over the table's rows with that predicate, which prunes on the table's predicate partition, so the cost grows with the number of properties and not with the size of the vocabulary.
+A page is chosen first, from the feature IDs alone, and its geometries and properties are read for just those features, so the memory a request needs depends on `limit` and not on the size of the table. A `bbox` still has to read every geometry to find the features that intersect it, so it is the slowest filter on a large table.
 
 A predicate written without a scheme, such as `name`, is refused; there is no prefix expansion on the API, since the keys of the answer are the IRIs given.
 
