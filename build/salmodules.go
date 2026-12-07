@@ -83,6 +83,41 @@ func findSalModuleTasks(graph *rdflibgo.Graph) ([]salModuleTask, error) {
 	return tasks, nil
 }
 
+// InputPorts returns, sorted, the IRIs of the SAL module task instances the
+// graph declares whose module class produces data without consuming any (see
+// salmodule.ModuleOntology.IsInputPort), which the project records as its
+// dprod:inputPort. An instance that is not known to be a task is not a port,
+// and one named by a blank node is passed over with a warning, since the
+// project node has no way to refer to it.
+func InputPorts(ctx context.Context, graph *rdflibgo.Graph, resolver *salmodule.Resolver) ([]string, error) {
+	tasks, err := findSalModuleTasks(graph)
+	if err != nil {
+		return nil, err
+	}
+	ports := map[string]bool{}
+	for _, task := range tasks {
+		ontology, err := resolver.Ontology(ctx, task.ref)
+		if err != nil {
+			return nil, fmt.Errorf("build: %w", err)
+		}
+		if !task.declaredTask && !ontology.IsTaskClass(task.classIRI) || !ontology.IsInputPort(task.classIRI) {
+			continue
+		}
+		subject, ok := task.subject.(rdflibgo.URIRef)
+		if !ok {
+			slog.Warn("Not recording the task instance " + task.subject.String() + " as a dprod:inputPort since it is a blank node; give it an IRI to have it recorded")
+			continue
+		}
+		ports[subject.Value()] = true
+	}
+	iris := make([]string, 0, len(ports))
+	for iri := range ports {
+		iris = append(iris, iri)
+	}
+	sort.Strings(iris)
+	return iris, nil
+}
+
 // documentsProgressStep is how many JSON-LD documents, the nodes a task writes
 // one per line, a task reads between two reports of how far it has got: the
 // progress pane shows the count once a task passes it, and the log says so

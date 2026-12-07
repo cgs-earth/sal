@@ -30,6 +30,10 @@ const (
 	dctermsNamespace = "http://purl.org/dc/terms/"
 	rdfsNamespace    = "http://www.w3.org/2000/01/rdf-schema#"
 	schemaNamespace  = "https://schema.org/"
+	// DprodNamespace is the namespace the project node states its DPROD terms
+	// in: the OMG specification's, which sal init seeds and validation
+	// resolves against the one DPROD ontology document
+	DprodNamespace = "https://www.omg.org/spec/DPROD/dprod/"
 )
 
 var (
@@ -41,7 +45,14 @@ var (
 	dctermsTitle       = rdflibgo.NewURIRefUnsafe(dctermsNamespace + "title")
 	dctermsDescription = rdflibgo.NewURIRefUnsafe(dctermsNamespace + "description")
 	rdfsComment        = rdflibgo.NewURIRefUnsafe(rdfsNamespace + "comment")
-	schemaProject      = rdflibgo.NewURIRefUnsafe(schemaNamespace + "Project")
+	rdfsLabel          = rdflibgo.NewURIRefUnsafe(rdfsNamespace + "label")
+	dprodOwner         = rdflibgo.NewURIRefUnsafe(DprodNamespace + "dataProductOwner")
+	dprodPurpose       = rdflibgo.NewURIRefUnsafe(DprodNamespace + "purpose")
+	// DprodInputPort is the predicate the project node lists its input ports
+	// with, the task instances build finds whose module class produces data
+	// without consuming any
+	DprodInputPort = rdflibgo.NewURIRefUnsafe(DprodNamespace + "inputPort")
+	schemaProject  = rdflibgo.NewURIRefUnsafe(schemaNamespace + "Project")
 )
 
 // ImportCmd records what a project imports in its .sal/config.jsonld. An http or
@@ -93,6 +104,8 @@ func (cmd *ImportCmd) Run() error {
 	} else if ontology.Title == "" {
 		ontology.Title = projectName
 	}
+	// the label names the project the same way the title does
+	ontology.Label = ontology.Title
 	ontology.Comment = fmt.Sprintf(
 		"Represents the ontology for the %s project overall and any vocabularies that are directly materialized into the graph.",
 		projectName,
@@ -148,6 +161,18 @@ type Ontology struct {
 	// segment of the remote URL, which `sal init` records and `sal import
 	// --title` replaces.
 	Title string
+	// Label is the project's rdfs:label, which sal writes as the same name as
+	// Title.
+	Label string
+	// Owner is the dprod:dataProductOwner IRI, the account or organization
+	// owning the git remote, which `sal init` records.
+	Owner string
+	// Purpose is the dprod:purpose `sal init --purpose` was given.
+	Purpose string
+	// InputPorts are the dprod:inputPort IRIs, sorted: the project's SAL
+	// module task instances whose class declares a salmodule:stdoutShape and
+	// no salmodule:stdinShape, which `sal build` records.
+	InputPorts []string
 	// IsOntology reports whether the node is typed owl:Ontology, which `sal
 	// import` makes it. A node `sal init` wrote and nothing has imported into
 	// is a project and not yet an ontology.
@@ -226,23 +251,44 @@ func ReadOntology(path string, base string) (*Ontology, error) {
 			break
 		}
 	}
-	pkg.Triples(graph, subject, &owlImports, nil)(func(triple rdflibgo.Triple) bool {
+	ontology.Imports = iriObjects(graph, subject, owlImports)
+	ontology.InputPorts = iriObjects(graph, subject, DprodInputPort)
+	if owners := iriObjects(graph, subject, dprodOwner); len(owners) > 0 {
+		ontology.Owner = owners[0]
+	}
+	ontology.Comment = literalObject(graph, subject, rdfsComment)
+	ontology.Label = literalObject(graph, subject, rdfsLabel)
+	ontology.Purpose = literalObject(graph, subject, dprodPurpose)
+
+	return ontology, nil
+}
+
+// iriObjects returns, sorted, the IRIs subject has as objects of predicate.
+func iriObjects(graph *rdflibgo.Graph, subject rdflibgo.URIRef, predicate rdflibgo.URIRef) []string {
+	var iris []string
+	pkg.Triples(graph, subject, &predicate, nil)(func(triple rdflibgo.Triple) bool {
 		if object, ok := triple.Object.(rdflibgo.URIRef); ok {
-			ontology.Imports = append(ontology.Imports, object.Value())
+			iris = append(iris, object.Value())
 		}
 		return true
 	})
-	sort.Strings(ontology.Imports)
-	pkg.Triples(graph, subject, &rdfsComment, nil)(func(triple rdflibgo.Triple) bool {
+	sort.Strings(iris)
+	return iris
+}
+
+// literalObject returns the lexical form of a literal subject has as an object
+// of predicate, or "" when it has none.
+func literalObject(graph *rdflibgo.Graph, subject rdflibgo.URIRef, predicate rdflibgo.URIRef) string {
+	value := ""
+	pkg.Triples(graph, subject, &predicate, nil)(func(triple rdflibgo.Triple) bool {
 		literal, ok := triple.Object.(rdflibgo.Literal)
 		if !ok {
 			return true
 		}
-		ontology.Comment = literal.Lexical()
+		value = literal.Lexical()
 		return false
 	})
-
-	return ontology, nil
+	return value
 }
 
 // WriteOntology writes the project node into .sal/config.jsonld, preserving
@@ -316,6 +362,25 @@ func SerializeOntology(ontology *Ontology) ([]byte, error) {
 		pkg.Bind(graph, "rdfs", rdflibgo.NewURIRefUnsafe(rdfsNamespace))
 		pkg.SetTriple(graph, subject, rdfsComment, rdflibgo.NewLiteral(ontology.Comment))
 	}
+	if ontology.Label != "" {
+		pkg.Bind(graph, "rdfs", rdflibgo.NewURIRefUnsafe(rdfsNamespace))
+		pkg.SetTriple(graph, subject, rdfsLabel, rdflibgo.NewLiteral(ontology.Label))
+	}
+	if ontology.usesDprod() {
+		pkg.Bind(graph, "dprod", rdflibgo.NewURIRefUnsafe(DprodNamespace))
+	}
+	if ontology.Owner != "" {
+		pkg.SetTriple(graph, subject, dprodOwner, rdflibgo.NewURIRefUnsafe(ontology.Owner))
+	}
+	if ontology.Purpose != "" {
+		pkg.SetTriple(graph, subject, dprodPurpose, rdflibgo.NewLiteral(ontology.Purpose))
+	}
+	// the ports are replaced as a set, since a build records the ones the
+	// project declares now and not the ones it once did
+	pkg.RemoveTriples(graph, subject, &DprodInputPort, nil)
+	for _, iri := range ontology.InputPorts {
+		pkg.AddTriple(graph, subject, DprodInputPort, rdflibgo.NewURIRefUnsafe(iri))
+	}
 
 	var buf bytes.Buffer
 	if err := jsonld.Serialize(context.Background(), graph, &buf, jsonld.WithBase(ontology.Base)); err != nil {
@@ -340,7 +405,13 @@ func (ontology *Ontology) hasExtraStatements() bool {
 		case triple.Predicate.Equal(dcTitle), triple.Predicate.Equal(dctermsTitle):
 		case triple.Predicate.Equal(dctermsDescription):
 		case triple.Predicate.Equal(owlImports):
-		case triple.Predicate.Equal(rdfsComment):
+		case triple.Predicate.Equal(rdfsComment), triple.Predicate.Equal(rdfsLabel):
+		case triple.Predicate.Equal(dprodPurpose):
+		case triple.Predicate.Equal(dprodOwner), triple.Predicate.Equal(DprodInputPort):
+			if _, ok := triple.Object.(rdflibgo.URIRef); !ok {
+				extra = true
+				return false
+			}
 		default:
 			extra = true
 			return false
@@ -348,6 +419,11 @@ func (ontology *Ontology) hasExtraStatements() bool {
 		return true
 	})
 	return extra
+}
+
+// usesDprod reports whether the node records any DPROD term.
+func (ontology *Ontology) usesDprod() bool {
+	return ontology.Owner != "" || ontology.Purpose != "" || len(ontology.InputPorts) > 0
 }
 
 // ontologyDocument is the JSON-LD shape renderOntology writes. The project is
@@ -362,10 +438,15 @@ type ontologyDocument struct {
 	Type        any                 `json:"@type,omitempty"`
 	Description string              `json:"dcterms:description,omitempty"`
 	Title       string              `json:"dcterms:title,omitempty"`
+	Label       string              `json:"rdfs:label,omitempty"`
+	Owner       *ontologyImportRef  `json:"dprod:dataProductOwner,omitempty"`
+	Purpose     string              `json:"dprod:purpose,omitempty"`
+	InputPorts  []ontologyImportRef `json:"dprod:inputPort,omitempty"`
 	Imports     []ontologyImportRef `json:"owl:imports,omitempty"`
 	Comment     string              `json:"rdfs:comment,omitempty"`
 }
 
+// ontologyImportRef is an IRI reference, {"@id": ...}, in the rendered node.
 type ontologyImportRef struct {
 	ID string `json:"@id"`
 }
@@ -396,15 +477,26 @@ func renderOntology(ontology *Ontology) ([]byte, error) {
 	if len(ontology.Imports) > 0 {
 		context["owl"] = owlNamespace
 	}
-	if ontology.Comment != "" {
+	if ontology.Comment != "" || ontology.Label != "" {
 		context["rdfs"] = rdfsNamespace
+	}
+	if ontology.usesDprod() {
+		context["dprod"] = DprodNamespace
 	}
 	doc := ontologyDocument{
 		Context:     context,
 		ID:          id,
 		Description: ontology.Description,
 		Title:       ontology.Title,
+		Label:       ontology.Label,
+		Purpose:     ontology.Purpose,
 		Comment:     ontology.Comment,
+	}
+	if ontology.Owner != "" {
+		doc.Owner = &ontologyImportRef{ID: ontology.Owner}
+	}
+	for _, iri := range ontology.InputPorts {
+		doc.InputPorts = append(doc.InputPorts, ontologyImportRef{ID: iri})
 	}
 	switch len(types) {
 	case 1:

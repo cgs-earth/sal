@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cgs-earth/sal/importation"
 	"github.com/cgs-earth/sal/pkg"
 	"github.com/stretchr/testify/require"
 	rdflibgo "github.com/tggo/goRDFlib"
@@ -262,4 +263,72 @@ func TestImportOntologiesReportsWhichArtifactCouldNotBePulled(t *testing.T) {
 
 	require.ErrorContains(t, err, "import oci://ghcr.io/cgs-earth/sal:e57e9af")
 	require.ErrorContains(t, err, "unauthorized")
+}
+
+// writeProjectNode writes a .sal/config.jsonld holding only the project node
+// sal init writes, and makes the project the working directory.
+func writeProjectNode(t *testing.T) string {
+	t.Helper()
+	project := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(project, ".sal"), 0755))
+	config := filepath.Join(project, ".sal", "config.jsonld")
+	require.NoError(t, importation.WriteOntology(config, &importation.Ontology{
+		IRI: ontologyTestBase, Base: ontologyTestBase, IsProject: true, Description: "A test project",
+	}))
+	t.Chdir(project)
+	return config
+}
+
+func TestRecordInputPortsWritesThemToTheConfigAndTheGraph(t *testing.T) {
+	config := writeProjectNode(t)
+	graph := rdflibgo.NewGraph()
+	port := ontologyTestBase + "harvest"
+
+	require.NoError(t, RecordInputPorts(graph, ontologyTestBase, []string{port}))
+
+	ontology, err := importation.ReadOntology(config, ontologyTestBase)
+	require.NoError(t, err)
+	require.Equal(t, []string{port}, ontology.InputPorts)
+	require.Equal(t, "A test project", ontology.Description)
+	require.True(t, pkg.Contains(graph, rdflibgo.NewURIRefUnsafe(ontologyTestBase), importation.DprodInputPort, rdflibgo.NewURIRefUnsafe(port)))
+}
+
+// A build whose ports have not changed leaves the config byte for byte as it
+// was, so the worktree stays clean for the next build.
+func TestRecordInputPortsLeavesAnUnchangedConfigAlone(t *testing.T) {
+	config := writeProjectNode(t)
+	port := ontologyTestBase + "harvest"
+	require.NoError(t, RecordInputPorts(rdflibgo.NewGraph(), ontologyTestBase, []string{port}))
+	before, err := os.ReadFile(config)
+	require.NoError(t, err)
+	stat, err := os.Stat(config)
+	require.NoError(t, err)
+
+	require.NoError(t, RecordInputPorts(rdflibgo.NewGraph(), ontologyTestBase, []string{port}))
+
+	after, err := os.ReadFile(config)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after))
+	restat, err := os.Stat(config)
+	require.NoError(t, err)
+	require.Equal(t, stat.ModTime(), restat.ModTime())
+}
+
+// The ports are what the project declares now: one it no longer declares is
+// taken out of the config and out of the graph, which the build read it into
+// from the config as a source.
+func TestRecordInputPortsReplacesThePortsTheProjectNoLongerHas(t *testing.T) {
+	config := writeProjectNode(t)
+	old := ontologyTestBase + "old"
+	require.NoError(t, RecordInputPorts(rdflibgo.NewGraph(), ontologyTestBase, []string{old}))
+	graph := rdflibgo.NewGraph()
+	subject := rdflibgo.NewURIRefUnsafe(ontologyTestBase)
+	pkg.AddTriple(graph, subject, importation.DprodInputPort, rdflibgo.NewURIRefUnsafe(old))
+
+	require.NoError(t, RecordInputPorts(graph, ontologyTestBase, nil))
+
+	ontology, err := importation.ReadOntology(config, ontologyTestBase)
+	require.NoError(t, err)
+	require.Empty(t, ontology.InputPorts)
+	require.False(t, pkg.Contains(graph, subject, importation.DprodInputPort, rdflibgo.NewURIRefUnsafe(old)))
 }

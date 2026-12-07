@@ -12,6 +12,7 @@ import (
 	"github.com/cgs-earth/sal/build/load"
 	"github.com/cgs-earth/sal/build/validate"
 	"github.com/cgs-earth/sal/construct"
+	"github.com/cgs-earth/sal/importation"
 	"github.com/cgs-earth/sal/pkg"
 	"github.com/cgs-earth/sal/pkg/compactstore"
 	"github.com/cgs-earth/sal/pkg/telemetry"
@@ -453,9 +454,22 @@ func (cfg *BuildCmd) Run() (_ *rdflibgo.Graph, err error) {
 	// is the one operation that produces a snapshot; --without-sal-modules
 	// commits only the task configuration, which is validated against the
 	// module's ontology and committed like any other RDF either way
+	//
+	// the task instances whose module produces data without consuming any are
+	// the data product's input ports, recorded on the project node; without
+	// the modules, whatever the node already lists is committed as it stands
+	var inputPorts []string
 	if cfg.WithoutSalModules {
 		slog.Warn("Skipping SAL module tasks because --without-sal-modules was passed; their configuration is committed without running anything")
 	} else {
+		if inputPorts, err = InputPorts(ctx, finalGraph, resolver); err != nil {
+			return nil, err
+		}
+		// a port is stated in DPROD, which a node that never used it has
+		// not pinned yet
+		if len(inputPorts) > 0 {
+			validator.PinMaterializedVocabularies(ctx, []string{importation.DprodNamespace})
+		}
 		blobDir, err := pkg.SalBlobsDir()
 		if err != nil {
 			return nil, err
@@ -481,6 +495,11 @@ func (cfg *BuildCmd) Run() (_ *rdflibgo.Graph, err error) {
 	// to run against
 	if err := pins.Save(); err != nil {
 		return nil, fmt.Errorf("build: record pinned vocabularies: %w", err)
+	}
+	if !cfg.WithoutSalModules && !cfg.skipProjectChecks {
+		if err := RecordInputPorts(finalGraph, base, inputPorts); err != nil {
+			return nil, err
+		}
 	}
 
 	// every vocabulary the project pins becomes provenance in the graph itself,

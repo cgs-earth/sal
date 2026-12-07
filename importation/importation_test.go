@@ -91,7 +91,8 @@ func TestWriteOntologyRendersTheProjectAsARelativeIRI(t *testing.T) {
     "dcterms": "http://purl.org/dc/terms/",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-    "schema": "https://schema.org/"
+    "schema": "https://schema.org/",
+    "dprod": "https://www.omg.org/spec/DPROD/dprod/"
   },
   "@graph": [
     {
@@ -120,7 +121,8 @@ func TestWriteOntologyOmitsAnEmptyImportsClause(t *testing.T) {
     "dcterms": "http://purl.org/dc/terms/",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-    "schema": "https://schema.org/"
+    "schema": "https://schema.org/",
+    "dprod": "https://www.omg.org/spec/DPROD/dprod/"
   },
   "@graph": [
     { "@id": ".", "@type": "owl:Ontology", "dcterms:title": "sal" }
@@ -135,7 +137,8 @@ const configContext = `{
     "dcterms": "http://purl.org/dc/terms/",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-    "schema": "https://schema.org/"
+    "schema": "https://schema.org/",
+    "dprod": "https://www.omg.org/spec/DPROD/dprod/"
   }`
 
 // The node sal init writes is the project alone: a schema:Project with its
@@ -232,7 +235,8 @@ func TestWriteOntologyReplacesTheDescriptionInAFileWithExtraStatements(t *testin
   "@context": {
     "dcterms": "http://purl.org/dc/terms/",
     "dcterms": "http://purl.org/dc/terms/",
-    "schema": "https://schema.org/"
+    "schema": "https://schema.org/",
+    "dprod": "https://www.omg.org/spec/DPROD/dprod/"
   },
   "@id": ".",
   "@type": "schema:Project",
@@ -360,6 +364,88 @@ func TestWriteOntologyReplacesAnExistingTitleInAFileWithExtraStatements(t *testi
 	}
 	require.Equal(t, 1, titles)
 	require.True(t, pkg.Contains(rewritten.Graph, rdflibgo.NewURIRefUnsafe(testBase), dctermsTitle, rdflibgo.NewLiteral("New Title")))
+}
+
+// The DPROD terms sal init and sal build record are written flat, the owner
+// and input ports as IRI references and the purpose as a string.
+func TestWriteOntologyRendersTheDprodTerms(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.jsonld")
+
+	require.NoError(t, WriteOntology(path, &Ontology{
+		IRI:        testBase,
+		Base:       testBase,
+		IsProject:  true,
+		Title:      "sal",
+		Label:      "sal",
+		Owner:      "https://github.com/cgs-earth",
+		Purpose:    "Testing",
+		InputPorts: []string{testBase + "harvest", testBase + "stations"},
+	}))
+
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+  "@context": `+configContext+`,
+  "@graph": [
+    {
+      "@id": ".",
+      "@type": "schema:Project",
+      "dcterms:title": "sal",
+      "rdfs:label": "sal",
+      "dprod:dataProductOwner": { "@id": "https://github.com/cgs-earth" },
+      "dprod:purpose": "Testing",
+      "dprod:inputPort": [
+        { "@id": "`+testBase+`harvest" },
+        { "@id": "`+testBase+`stations" }
+      ]
+    }
+  ]
+}`, string(content))
+
+	rewritten, err := ReadOntology(path, testBase)
+	require.NoError(t, err)
+	require.Equal(t, "sal", rewritten.Label)
+	require.Equal(t, "https://github.com/cgs-earth", rewritten.Owner)
+	require.Equal(t, "Testing", rewritten.Purpose)
+	require.Equal(t, []string{testBase + "harvest", testBase + "stations"}, rewritten.InputPorts)
+}
+
+// The standalone document build validates binds dprod only when the node uses
+// a DPROD term, since build pins every prefix that document declares.
+func TestSerializeOntologyBindsDprodOnlyWhenUsed(t *testing.T) {
+	without, err := SerializeOntology(&Ontology{IRI: testBase, Base: testBase, IsProject: true, Description: "A test project"})
+	require.NoError(t, err)
+	require.NotContains(t, string(without), "dprod")
+
+	with, err := SerializeOntology(&Ontology{IRI: testBase, Base: testBase, IsProject: true, Purpose: "Testing"})
+	require.NoError(t, err)
+	require.Contains(t, string(with), `"dprod": "`+DprodNamespace+`"`)
+}
+
+// A node with statements the template does not cover is rewritten from its
+// graph, where the input ports are replaced as a set rather than added to.
+func TestWriteOntologyReplacesTheInputPortsInAFileWithExtraStatements(t *testing.T) {
+	path := writeTestOntologyNode(t, `{
+  "@context": {
+    "dcterms": "http://purl.org/dc/terms/",
+    "dprod": "https://www.omg.org/spec/DPROD/dprod/"
+  },
+  "@id": ".",
+  "dcterms:creator": "A Person",
+  "dprod:inputPort": [{ "@id": "old" }, { "@id": "kept" }]
+}`)
+
+	ontology, err := ReadOntology(path, testBase)
+	require.NoError(t, err)
+	require.Equal(t, []string{testBase + "kept", testBase + "old"}, ontology.InputPorts)
+	ontology.InputPorts = []string{testBase + "kept", testBase + "new"}
+	require.NoError(t, WriteOntology(path, ontology))
+
+	rewritten, err := ReadOntology(path, testBase)
+	require.NoError(t, err)
+	require.Equal(t, []string{testBase + "kept", testBase + "new"}, rewritten.InputPorts)
+	creator := rdflibgo.NewURIRefUnsafe(dctermsNamespace + "creator")
+	require.True(t, pkg.Contains(rewritten.Graph, rdflibgo.NewURIRefUnsafe(testBase), creator, rdflibgo.NewLiteral("A Person")))
 }
 
 func TestImportIRIAcceptsAnHTTPSURL(t *testing.T) {

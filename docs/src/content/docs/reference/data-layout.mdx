@@ -189,16 +189,27 @@ Use [`sal validate`](/sal/reference/commands/#sal-validate) to run these checks 
 
 `.sal/config.jsonld` is a single JSON-LD document with one `@graph` that condenses everything a project records about itself and the vocabularies it resolves against: the project's own node (what [`sal init`](/sal/reference/commands/#sal-init) and [`sal import`](/sal/reference/commands/#sal-import) write) and the pinned vocabulary versions (what `sal build` writes). The two used to be separate files, `.sal/ontology.jsonld` and `.sal/ns-prefix-versions.jsonld`; they are now nodes in the same `@graph`, so a project has a single file describing everything it resolves and materializes against.
 
-The first node in the graph is the project itself, `"@id": "."`, resolved against the base IRI the Git remote gives. `sal init` writes it as a `schema:Project` titled after the Git repository, the last segment of the remote URL, and carrying the description it asked for:
+The first node in the graph is the project itself, `"@id": "."`, resolved against the base IRI the Git remote gives. `sal init` writes it as a `schema:Project` titled and labelled after the Git repository, the last segment of the remote URL, owned by the account the repository sits under, and carrying the description it asked for and the purpose `--purpose` gave:
 
 ```json
 {
   "@id": ".",
   "@type": "schema:Project",
   "dcterms:title": "my-project",
+  "rdfs:label": "my-project",
+  "dprod:dataProductOwner": { "@id": "https://github.com/my-org" },
+  "dprod:purpose": "Show how sal turns a small hydrology dataset into a data product",
   "dcterms:description": "A demo project for sal; a small dataset of stream gauges and the agency that runs them"
 }
 ```
+
+`sal build` then records the data product's input ports on the same node: every SAL module task instance the project declares whose module class has a `salmodule:stdoutShape` and no `salmodule:stdinShape`, that is, a task that produces data without consuming any. The list is replaced on every build that runs the modules, so it always names the tasks the project declares now; a build with `--without-sal-modules` leaves it as it is. The file is only rewritten when the list changes, so commit it after the first build that adds or removes a port, the same as a new vocabulary pin. A task instance named by a blank node cannot be referred to from the node and is not recorded.
+
+```json
+"dprod:inputPort": [{ "@id": "https://github.com/my-org/my-project/gauges/harvest" }]
+```
+
+The DPROD terms are written under `https://www.omg.org/spec/DPROD/dprod/`, which `sal init` seeds and a build pins like any other vocabulary the node uses.
 
 The first `sal import` types the same node `owl:Ontology` and records the imports on it, keeping the title and description:
 
@@ -227,7 +238,8 @@ Vocabularies are resolved per project rather than from a shared cache on the mac
     "dcterms": "http://purl.org/dc/terms/",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-    "schema": "https://schema.org/"
+    "schema": "https://schema.org/",
+    "dprod": "https://www.omg.org/spec/DPROD/dprod/"
   },
   "@graph": [
     {

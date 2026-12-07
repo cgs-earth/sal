@@ -3,6 +3,7 @@ package salmodule
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -337,4 +338,39 @@ func TestRunTaskStopsATaskWhoseStderrViolatesItsStderrShape(t *testing.T) {
 	require.True(t, errors.As(err, &shapeErr), err)
 	require.Equal(t, "stderr", shapeErr.Stream)
 	require.Equal(t, 2, shapeErr.Line, "the log line counts, since the line number names where in stderr the node is")
+}
+
+func TestIsInputPortForAClassWithAStdoutShape(t *testing.T) {
+	ontology, err := parseModuleOntology(testModuleNamespace, []byte(testShapedOntology))
+	require.NoError(t, err)
+
+	require.True(t, ontology.IsInputPort(testModuleNamespace+"PlaceFinder"))
+}
+
+// A class inherits the stdoutShape its superclass declares, and so its
+// standing as an input port.
+func TestIsInputPortForASubclassOfAClassWithAStdoutShape(t *testing.T) {
+	ontology, err := parseModuleOntology(testModuleNamespace, []byte(testShapedOntology))
+	require.NoError(t, err)
+
+	require.True(t, ontology.IsInputPort(testModuleNamespace+"CityFinder"))
+}
+
+func TestIsInputPortIsFalseWithoutAStdoutShape(t *testing.T) {
+	ontology, err := parseModuleOntology(testModuleNamespace, []byte(testShapedOntology))
+	require.NoError(t, err)
+
+	require.False(t, ontology.IsInputPort(testModuleNamespace+"UnshapedFinder"))
+}
+
+// A task that also consumes data, one with a stdinShape, is a processor
+// rather than an input port.
+func TestIsInputPortIsFalseWithAStdinShape(t *testing.T) {
+	ontology, err := parseModuleOntology(testModuleNamespace, []byte(strings.Replace(testShapedOntology,
+		`"salmodule:taskShape": {`,
+		`"salmodule:stdinShape": {"@type": "sh:NodeShape", "sh:targetClass": {"@id": "schema:Place"}},
+			"salmodule:taskShape": {`, 1)))
+	require.NoError(t, err)
+
+	require.False(t, ontology.IsInputPort(testModuleNamespace+"PlaceFinder"))
 }

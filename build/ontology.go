@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/cgs-earth/sal/build/validate"
 	"github.com/cgs-earth/sal/importation"
@@ -31,6 +32,45 @@ func projectOntologyContent(base string) ([]byte, error) {
 		return nil, nil
 	}
 	return importation.SerializeOntology(ontology)
+}
+
+// RecordInputPorts makes ports the dprod:inputPort list of the project node,
+// both in the graph being built and in .sal/config.jsonld, replacing whatever
+// the node listed before. The file is only written when the list changed, so
+// a build of an unchanged project leaves the worktree clean. It must run after
+// the pins are saved, since PinnedVocabularies.Save writes back the project
+// node as it read it.
+func RecordInputPorts(graph *rdflibgo.Graph, base string, ports []string) error {
+	path, err := pkg.SalConfigPath()
+	if err != nil {
+		return err
+	}
+	ontology, err := importation.ReadOntology(path, base)
+	if err != nil {
+		return fmt.Errorf("build: %w", err)
+	}
+	if ontology == nil {
+		if len(ports) == 0 {
+			return nil
+		}
+		ontology = &importation.Ontology{IRI: base, Base: base}
+	}
+
+	subject := rdflibgo.NewURIRefUnsafe(ontology.IRI)
+	pkg.RemoveTriples(graph, subject, &importation.DprodInputPort, nil)
+	for _, port := range ports {
+		pkg.AddTriple(graph, subject, importation.DprodInputPort, rdflibgo.NewURIRefUnsafe(port))
+	}
+
+	if slices.Equal(ontology.InputPorts, ports) {
+		return nil
+	}
+	ontology.InputPorts = ports
+	if err := importation.WriteOntology(path, ontology); err != nil {
+		return fmt.Errorf("build: record input ports: %w", err)
+	}
+	slog.Info(fmt.Sprintf("Recorded %d dprod:inputPort task instances in %s", len(ports), path))
+	return nil
 }
 
 // ImportOntologies resolves everything the project's ontology node in

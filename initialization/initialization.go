@@ -30,6 +30,7 @@ var salConfigTemplate string
 
 type InitCmd struct {
 	Description    string `arg:"--description" help:"a sentence or two describing the project, recorded in .sal/config.jsonld; asked for when not given"`
+	Purpose        string `arg:"--purpose" help:"the objectives and intended usage of the data product, recorded in .sal/config.jsonld as its dprod:purpose"`
 	SalModule      bool   `arg:"--salmodule" help:"also scaffold the files a SAL module needs: ontology.jsonld, Dockerfile, and .dockerignore"`
 	Bare           bool   `arg:"--bare" help:"with --salmodule, answer no questions and leave the task class blank"`
 	UI             bool   `arg:"--ui" help:"with --salmodule, open the browser form that writes ontology.jsonld even where sal would not on its own (CI, an SSH session, no terminal or display)"`
@@ -196,10 +197,27 @@ func (cmd *InitCmd) Run() error {
 		if err != nil {
 			return err
 		}
-		// the project's own node, "@id": "." typed schema:Project and titled
-		// after the repository, which build validates and commits like a source
-		// and sal import adds its imports to
-		if err := importation.WriteOntology(configPath, &importation.Ontology{IRI: base, Base: base, IsProject: true, Title: title, Description: description}); err != nil {
+		owner, err := pkg.GitProjectOwnerIRI()
+		if err != nil {
+			return err
+		}
+		if cmd.Purpose == "" {
+			slog.Warn("no --purpose given, so .sal/config.jsonld records no dprod:purpose for the data product; add one to describe what it is for and how it is meant to be used")
+		}
+		// the project's own node, "@id": "." typed schema:Project, titled and
+		// labelled after the repository, and owned (dprod:dataProductOwner) by
+		// the account the remote is under, which build validates and commits
+		// like a source and sal import adds its imports to
+		if err := importation.WriteOntology(configPath, &importation.Ontology{
+			IRI:         base,
+			Base:        base,
+			IsProject:   true,
+			Title:       title,
+			Label:       title,
+			Owner:       owner,
+			Purpose:     cmd.Purpose,
+			Description: description,
+		}); err != nil {
 			return err
 		}
 		if err := writeMakefile(cwd); err != nil {
