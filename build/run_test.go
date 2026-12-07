@@ -13,6 +13,7 @@ import (
 	"github.com/apache/iceberg-go/catalog"
 	"github.com/apache/iceberg-go/table"
 	"github.com/cgs-earth/sal/build/validate"
+	"github.com/cgs-earth/sal/importation"
 	"github.com/cgs-earth/sal/pkg"
 	"github.com/cgs-earth/sal/salmodule"
 	"github.com/stretchr/testify/require"
@@ -296,6 +297,29 @@ func TestBuildPinsTheVocabulariesModuleOutputUses(t *testing.T) {
 		return true
 	})
 	require.Equal(t, 1, versionIRIs)
+}
+
+// TestBuildRecordsTheInputPortsOfTheProject checks that a build records every
+// task instance whose module class produces data without consuming any as a
+// dprod:inputPort of the project, both in .sal/config.jsonld and in the table.
+func TestBuildRecordsTheInputPortsOfTheProject(t *testing.T) {
+	newRunTestProject(t, runTestSource)
+	serveModuleVocabulary(t)
+	installFakeModuleRunner(t, &testContainerRunner{
+		ontology:  testShapedModuleOntology,
+		runOutput: `{"@id":"https://example.test/person/bob","@type":"schema:Person","schema:name":"Bob"}`,
+	})
+
+	graph, err := (&BuildCmd{Message: "test build", Format: GraphExportFormatIceberg}).Run()
+	require.NoError(t, err)
+
+	port := "https://github.com/cgs-earth/sal-run-test-project/finder/1"
+	base := "https://github.com/cgs-earth/sal-run-test-project/"
+	ontology, err := importation.ReadOntology(filepath.Join(".sal", "config.jsonld"), base)
+	require.NoError(t, err)
+	require.Equal(t, []string{port}, ontology.InputPorts)
+	// the graph a build returns is what it committed besides the module output
+	require.True(t, pkg.Contains(graph, rdflibgo.NewURIRefUnsafe(base), importation.DprodInputPort, rdflibgo.NewURIRefUnsafe(port)))
 }
 
 // TestBuildWithoutSalModulesCommitsOnlyTheTaskConfiguration checks the flag

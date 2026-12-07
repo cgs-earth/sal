@@ -33,6 +33,7 @@ var SalConfigContext = map[string]string{
 	"xsd":     "http://www.w3.org/2001/XMLSchema#",
 	"rdfs":    "http://www.w3.org/2000/01/rdf-schema#",
 	"schema":  "https://schema.org/",
+	"dprod":   "https://www.omg.org/spec/DPROD/dprod/",
 }
 
 // ConfigDocument is the outer JSON-LD envelope of .sal/config.jsonld. Graph

@@ -127,6 +127,26 @@ func GitProjectOwner() (string, error) {
 	return parts[len(parts)-2], nil
 }
 
+// GitProjectOwnerIRI returns the IRI of the account or organization owning the
+// git repository, the project base without its last path segment, so that
+// https://github.com/cgs-earth/sal/ is owned by https://github.com/cgs-earth.
+func GitProjectOwnerIRI() (string, error) {
+	base, err := DefaultSalBase()
+	if err != nil {
+		return "", err
+	}
+	parsed, err := url.Parse(strings.TrimSuffix(base, "/"))
+	if err != nil {
+		return "", err
+	}
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if parsed.Host == "" || len(segments) < 2 {
+		return "", fmt.Errorf("git remote %s does not name a repository under an owner", base)
+	}
+	parsed.Path = "/" + strings.Join(segments[:len(segments)-1], "/")
+	return parsed.String(), nil
+}
+
 // SALProjectDir walks up from the current directory to find the nearest
 // project-local .sal directory without crossing the user's home directory.
 func SALProjectDir(getHomeDir func() (string, error)) (string, error) {

@@ -701,3 +701,38 @@ func TestMaterializeSalModulesFailsWhenTheModuleBindsSalmoduleToAnotherNamespace
 	require.Contains(t, err.Error(), "binds the salmodule prefix to https://w3id.org/sal/cgs-earth/sal/ontology/salmodule#")
 	require.Equal(t, 0, runner.runs)
 }
+
+// A task instance whose class declares a stdoutShape and no stdinShape is an
+// input port of the data product.
+func TestInputPortsListsTasksThatProduceWithoutConsuming(t *testing.T) {
+	graph := parseTestProject(t, testProject)
+	runner := &testContainerRunner{ontology: testShapedModuleOntology}
+
+	ports, err := InputPorts(context.Background(), graph, testResolver(runner))
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://example.test/project/EducationFinder"}, ports)
+	require.Zero(t, runner.runs)
+}
+
+func TestInputPortsLeavesOutTasksWithoutAStdoutShape(t *testing.T) {
+	graph := parseTestProject(t, testProject)
+
+	ports, err := InputPorts(context.Background(), graph, testResolver(&testContainerRunner{ontology: testModuleOntology}))
+
+	require.NoError(t, err)
+	require.Empty(t, ports)
+}
+
+// The project node cannot refer to a blank node, so a task instance named by
+// one is not recorded.
+func TestInputPortsLeavesOutBlankNodeTasks(t *testing.T) {
+	logs := captureWarnings(t)
+	graph := parseTestProject(t, strings.Replace(testProject, "<EducationFinder>", "_:finder", 1))
+
+	ports, err := InputPorts(context.Background(), graph, testResolver(&testContainerRunner{ontology: testShapedModuleOntology}))
+
+	require.NoError(t, err)
+	require.Empty(t, ports)
+	require.Contains(t, logs.String(), "is a blank node")
+}

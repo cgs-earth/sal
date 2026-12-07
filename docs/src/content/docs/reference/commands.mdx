@@ -13,7 +13,7 @@ For a step-by-step flow, start with [Getting Started](/sal/guides/getting-starte
 Initializes a SAL project in the current Git repository.
 The repository must not be your home directory and must already have a Git remote.
 
-`sal init` asks one question, a sentence or two describing the project, and records the answer in `.sal/config.jsonld` on the project's own node, which [`sal serve --with-ui`](#sal-serve) shows under the data product's name. The description is required; pass `--description` to give it without being asked. A directory that already has a `.sal/config.jsonld` is already a SAL project, and `sal init` fails rather than write over what it records.
+`sal init` asks one question, a sentence or two describing the project, and records the answer in `.sal/config.jsonld` on the project's own node, which [`sal serve --with-ui`](#sal-serve) shows under the data product's name. The description is required; pass `--description` to give it without being asked. Pass `--purpose` to record what the data product is for and how it is meant to be used as its `dprod:purpose`; without it `sal init` warns and records none. A directory that already has a `.sal/config.jsonld` is already a SAL project, and `sal init` fails rather than write over what it records.
 
 ```
 Description of the project: A demo project for sal; a small dataset of stream gauges and the agency that runs them
@@ -24,11 +24,14 @@ Description of the project: A demo project for sal; a small dataset of stream ga
   "@id": ".",
   "@type": "schema:Project",
   "dcterms:title": "sal-demo",
+  "rdfs:label": "sal-demo",
+  "dprod:dataProductOwner": { "@id": "https://github.com/cgs-earth" },
+  "dprod:purpose": "Show how sal turns a small hydrology dataset into a data product",
   "dcterms:description": "A demo project for sal; a small dataset of stream gauges and the agency that runs them"
 }
 ```
 
-The node is the project itself, resolved against the base IRI the git remote gives, and `dcterms:title` is the last segment of that remote, the repository name; [`sal import`](#sal-import) types the same node `owl:Ontology` and records the imports on it, and `sal build` validates and commits its statements like any other source, so the description is a triple of the data product too.
+The node is the project itself, resolved against the base IRI the git remote gives. `dcterms:title` and `rdfs:label` are both the last segment of that remote, the repository name, and `dprod:dataProductOwner` is the account or organization the repository sits under, the remote without its last segment. `sal build` adds `dprod:inputPort` (see [the project config file](/sal/reference/data-layout/#the-project-config-file)); [`sal import`](#sal-import) types the same node `owl:Ontology` and records the imports on it, and `sal build` validates and commits its statements like any other source, so the description is a triple of the data product too.
 
 `sal init` creates:
 
@@ -177,7 +180,8 @@ The import is written to the ontology node of `.sal/config.jsonld`, which `sal i
     "dcterms": "http://purl.org/dc/terms/",
     "owl": "http://www.w3.org/2002/07/owl#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-    "schema": "https://schema.org/"
+    "schema": "https://schema.org/",
+    "dprod": "https://www.omg.org/spec/DPROD/dprod/"
   },
   "@graph": [
     {
@@ -193,7 +197,7 @@ The import is written to the ontology node of `.sal/config.jsonld`, which `sal i
 ```
 
 `"@id": "."` is the project itself, which is the same base `sal build` resolves the project's own relative terms against.
-`dcterms:title` is the Git project name `sal init` recorded; pass `--title` to replace it, on the first import or on any later one.
+`dcterms:title` is the Git project name `sal init` recorded; pass `--title` to replace it, on the first import or on any later one. `rdfs:label` always follows the title.
 `rdfs:comment` is always generated.
 
 Several ontologies can be imported at once, and importing one that is already listed leaves the file unchanged:

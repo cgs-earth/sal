@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cgs-earth/sal/build/validate"
+	"github.com/cgs-earth/sal/importation"
 	"github.com/cgs-earth/sal/pkg"
 	"github.com/cgs-earth/sal/pkg/skillstest"
 	"github.com/cgs-earth/sal/salmodule"
@@ -128,8 +129,45 @@ func TestInitRecordsTheDescriptionGivenAsAFlag(t *testing.T) {
   "@id": ".",
   "@type": "schema:Project",
   "dcterms:title": "example",
+  "rdfs:label": "example",
+  "dprod:dataProductOwner": {"@id": "https://github.com/cgs-earth"},
   "dcterms:description": "A test project showing off sal features on a small dataset"
 }`, string(doc.Graph[0]))
+}
+
+// --purpose is recorded as the data product's dprod:purpose.
+func TestInitRecordsThePurposeGivenAsAFlag(t *testing.T) {
+	dir := newGitRepo(t)
+	require.NoError(t, (&InitCmd{Description: "A test project", Purpose: "Shows off sal features"}).Run())
+
+	var node map[string]any
+	require.NoError(t, json.Unmarshal(readProjectConfig(t, dir).Graph[0], &node))
+	require.Equal(t, "Shows off sal features", node["dprod:purpose"])
+}
+
+// A project initialized without --purpose records none, and init warns.
+func TestInitWithoutAPurposeRecordsNone(t *testing.T) {
+	dir := newGitRepo(t)
+	require.NoError(t, initProject())
+
+	var node map[string]any
+	require.NoError(t, json.Unmarshal(readProjectConfig(t, dir).Graph[0], &node))
+	require.NotContains(t, node, "dprod:purpose")
+}
+
+// The DPROD terms init records resolve to the DPROD namespace when the file
+// is read back as JSON-LD, which is what the shared @context is for.
+func TestInitRecordsTheDprodTermsUnderTheDprodNamespace(t *testing.T) {
+	dir := newGitRepo(t)
+	require.NoError(t, (&InitCmd{Description: "A test project", Purpose: "Testing"}).Run())
+
+	base, err := pkg.DefaultSalBase()
+	require.NoError(t, err)
+	ontology, err := importation.ReadOntology(filepath.Join(dir, ".sal", "config.jsonld"), base)
+	require.NoError(t, err)
+	require.Equal(t, "https://github.com/cgs-earth", ontology.Owner)
+	require.Equal(t, "Testing", ontology.Purpose)
+	require.Equal(t, "example", ontology.Label)
 }
 
 func TestInitAsksForTheDescriptionWhenNotGiven(t *testing.T) {
@@ -138,7 +176,7 @@ func TestInitAsksForTheDescriptionWhenNotGiven(t *testing.T) {
 	require.NoError(t, (&InitCmd{}).Run())
 
 	doc := readProjectConfig(t, dir)
-	require.JSONEq(t, `{"@id": ".", "@type": "schema:Project", "dcterms:title": "example", "dcterms:description": "Answered at the prompt"}`, string(doc.Graph[0]))
+	require.JSONEq(t, `{"@id": ".", "@type": "schema:Project", "dcterms:title": "example", "rdfs:label": "example", "dprod:dataProductOwner": {"@id": "https://github.com/cgs-earth"}, "dcterms:description": "Answered at the prompt"}`, string(doc.Graph[0]))
 }
 
 // An empty answer is asked again rather than taken, since the description is
@@ -149,7 +187,7 @@ func TestInitAsksAgainUntilADescriptionIsGiven(t *testing.T) {
 	require.NoError(t, (&InitCmd{}).Run())
 
 	doc := readProjectConfig(t, dir)
-	require.JSONEq(t, `{"@id": ".", "@type": "schema:Project", "dcterms:title": "example", "dcterms:description": "Third time"}`, string(doc.Graph[0]))
+	require.JSONEq(t, `{"@id": ".", "@type": "schema:Project", "dcterms:title": "example", "rdfs:label": "example", "dprod:dataProductOwner": {"@id": "https://github.com/cgs-earth"}, "dcterms:description": "Third time"}`, string(doc.Graph[0]))
 }
 
 func TestInitWithoutADescriptionFailsAndWritesNothing(t *testing.T) {
@@ -173,7 +211,7 @@ func TestInitFailsWhenTheProjectIsAlreadyInitialized(t *testing.T) {
 
 	require.ErrorContains(t, err, filepath.Join(dir, ".sal", "config.jsonld")+" already exists; this directory is already a SAL project")
 	doc := readProjectConfig(t, dir)
-	require.JSONEq(t, `{"@id": ".", "@type": "schema:Project", "dcterms:title": "example", "dcterms:description": "Original description"}`, string(doc.Graph[0]))
+	require.JSONEq(t, `{"@id": ".", "@type": "schema:Project", "dcterms:title": "example", "rdfs:label": "example", "dprod:dataProductOwner": {"@id": "https://github.com/cgs-earth"}, "dcterms:description": "Original description"}`, string(doc.Graph[0]))
 }
 
 // A module is not a project, so it is neither asked for a description nor

@@ -114,6 +114,15 @@ func (o *ModuleOntology) streamValidator(classIRI string, stream string, base st
 	}, nil
 }
 
+// IsInputPort reports whether a task of class classIRI produces data without
+// consuming any: the class, or a superclass the ontology declares for it,
+// carries a salmodule:stdoutShape and none carries a salmodule:stdinShape. A
+// project records such task instances as its dprod:inputPort.
+func (o *ModuleOntology) IsInputPort(classIRI string) bool {
+	return len(o.streamShapes(classIRI, Namespace+"stdoutShape")) > 0 &&
+		len(o.streamShapes(classIRI, Namespace+"stdinShape")) == 0
+}
+
 // streamShapes returns the objects of every statement with the shape
 // annotation property on classIRI or on a superclass the ontology declares
 // for it.
