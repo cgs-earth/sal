@@ -29,8 +29,9 @@ import (
 const SeedFile = "seed.jsonld"
 
 // CommonVocabularies are the namespaces `sal init` seeds: the W3C core
-// vocabularies, Dublin Core, schema.org, and the sensor, units, geospatial and
-// catalog vocabularies data products commonly state themselves in.
+// vocabularies, Dublin Core, schema.org, the sensor, units, geospatial and
+// catalog vocabularies data products commonly state themselves in, and DPROD
+// under both namespaces it is declared with (see vocabularyAliases).
 var CommonVocabularies = []string{
 	"http://www.w3.org/1999/02/22-rdf-syntax-ns#",
 	"http://www.w3.org/2000/01/rdf-schema#",
@@ -48,6 +49,8 @@ var CommonVocabularies = []string{
 	"http://www.opengis.net/ont/geosparql#",
 	"http://www.w3.org/2006/time#",
 	"http://www.w3.org/ns/shacl#",
+	"https://www.omg.org/spec/DPROD/dprod/",
+	"https://ekgf.org/dprod/spec/develop/",
 }
 
 // SeedFetch dereferences a vocabulary document for SeedVocabularies. Tests
@@ -136,7 +139,7 @@ func seedOne(ctx context.Context, blobDir string, namespace string) (pinnedVocab
 	if err != nil {
 		return pinnedVocabulary{}, err
 	}
-	terms, _, err := serializeRdfDataAndGetVocab(mediaType, body, namespace)
+	terms, _, err := parseVocabularyDocument(namespace, mediaType, body, namespace)
 	if err != nil {
 		return pinnedVocabulary{}, err
 	}

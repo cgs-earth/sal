@@ -119,11 +119,71 @@ const schemaOrgNamespace = "https://schema.org/"
 // of the vocabulary is published at this URL instead.
 const schemaOrgDocumentURL = "https://schema.org/version/latest/schemaorg-current-https.jsonld"
 
+// aliasedVocabulary is a vocabulary projects declare under a namespace that the
+// document defining it does not name its terms with. Document is the URL it is
+// fetched from and Namespace the one its terms are written under there.
+type aliasedVocabulary struct {
+	Document  string
+	Namespace string
+}
+
+const dprodDocumentURL = "https://www.omg.org/spec/DPROD/dprod-ontology.ttl"
+
+// vocabularyAliases are the declared namespaces whose vocabulary is read from
+// a document naming its terms under another namespace. DPROD is published by
+// OMG under https://www.omg.org/spec/DPROD/dprod/ and developed by EKGF under
+// https://ekgf.org/dprod/spec/develop/, but the one ontology document both
+// stand for names its terms under https://ekgf.github.io/dprod/, and neither
+// namespace serves RDF itself.
+var vocabularyAliases = map[string]aliasedVocabulary{
+	"https://www.omg.org/spec/DPROD/dprod/": {Document: dprodDocumentURL, Namespace: "https://ekgf.github.io/dprod/"},
+	"https://ekgf.org/dprod/spec/develop/":  {Document: dprodDocumentURL, Namespace: "https://ekgf.github.io/dprod/"},
+}
+
+// parseVocabularyDocument parses the document of the vocabulary pinned under id
+// like serializeRdfDataAndGetVocab, and for an aliased vocabulary renames every
+// IRI in the document's own namespace into id, so that its terms, its
+// hierarchy when imported, and its prefix binding are all stated in the
+// namespace the project declared.
+func parseVocabularyDocument(id string, contentType string, body []byte, base string) (map[string]bool, *rdflibgo.Graph, error) {
+	terms, parsed, err := serializeRdfDataAndGetVocab(contentType, body, base)
+	alias, ok := vocabularyAliases[id]
+	if err != nil || !ok || alias.Namespace == id {
+		return terms, parsed, err
+	}
+	rename := func(iri rdflibgo.URIRef) rdflibgo.URIRef {
+		if name, found := strings.CutPrefix(iri.Value(), alias.Namespace); found {
+			return rdflibgo.NewURIRefUnsafe(id + name)
+		}
+		return iri
+	}
+	graph := rdflibgo.NewGraph(rdflibgo.WithBase(base))
+	pkg.Namespaces(parsed)(func(prefix string, namespace rdflibgo.URIRef) bool {
+		pkg.Bind(graph, prefix, rename(namespace))
+		return true
+	})
+	pkg.Triples(parsed, nil, nil, nil)(func(triple rdflibgo.Triple) bool {
+		subject, object := triple.Subject, triple.Object
+		if iri, isIRI := subject.(rdflibgo.URIRef); isIRI {
+			subject = rename(iri)
+		}
+		if iri, isIRI := object.(rdflibgo.URIRef); isIRI {
+			object = rename(iri)
+		}
+		pkg.AddTriple(graph, subject, rename(triple.Predicate), object)
+		return true
+	})
+	return extractVocabularyTermsFromGraph(graph), graph, nil
+}
+
 // vocabularyDocumentURL is the URL the document defining a namespace is fetched
 // from, for the namespaces that are not served at their own IRI.
 func vocabularyDocumentURL(base string) string {
 	if base == schemaOrgNamespace {
 		return schemaOrgDocumentURL
+	}
+	if alias, ok := vocabularyAliases[base]; ok {
+		return alias.Document
 	}
 	if before, _, ok := strings.Cut(base, "#"); ok {
 		return before
@@ -179,7 +239,7 @@ func (c *vocabularyCache) loadTerms(ctx context.Context, namespace string) (_ ma
 		return nil, err
 	}
 	span.SetAttributes(attribute.Bool("sal.vocabulary.pinned", pinned), attribute.Int("sal.vocabulary.bytes", len(body)))
-	terms, _, err := serializeRdfDataAndGetVocab(mediaType, body, c.parseBase(namespace))
+	terms, _, err := parseVocabularyDocument(namespace, mediaType, body, c.parseBase(namespace))
 	if err != nil {
 		if !pinned {
 			c.pins.Unpin(namespace)
@@ -300,7 +360,7 @@ func PinnedGraph(ctx context.Context, pins *PinnedVocabularies, iri string) (*rd
 		}
 		base = ref.Namespace
 	}
-	_, graph, err := serializeRdfDataAndGetVocab(contentType, body, base)
+	_, graph, err := parseVocabularyDocument(iri, contentType, body, base)
 	if err != nil {
 		return nil, err
 	}

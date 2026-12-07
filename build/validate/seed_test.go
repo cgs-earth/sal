@@ -18,10 +18,14 @@ const seedTestDocument = `@prefix owl: <http://www.w3.org/2002/07/owl#> .
 `
 
 // seedDocumentFor is the document served at a vocabulary's document URL: one
-// class in the namespace the URL is the document of, as the real ones define.
+// class in the namespace the URL is the document of, as the real ones define,
+// which for an aliased vocabulary is the namespace its document writes.
 func seedDocumentFor(u string) string {
 	for _, namespace := range CommonVocabularies {
 		if vocabularyDocumentURL(namespace) == u {
+			if alias, ok := vocabularyAliases[namespace]; ok {
+				namespace = alias.Namespace
+			}
 			return "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<" + namespace + "Widget> a owl:Class .\n"
 		}
 	}

@@ -162,6 +162,9 @@ var conventionalPrefixes = map[string]string{
 	"https://www.opengis.net/def/schema/hy_features/hyf/": "hyf",
 	"http://www.opengis.net/def/schema/hy_features/hyf/":  "hyf",
 	"https://w3id.org/sal/salmodule#":                     "salmodule",
+	"https://www.omg.org/spec/DPROD/dprod/":               "dprod",
+	"https://ekgf.org/dprod/spec/develop/":                "dprod",
+	"https://ekgf.github.io/dprod/":                       "dprod",
 	"http://purl.org/vocab/vann/":                         "vann",
 }
 
@@ -196,7 +199,7 @@ func (p *PinnedVocabularies) Terms(id string) (VocabularyTerms, error) {
 		}
 		base = ref.Namespace
 	}
-	_, graph, err := serializeRdfDataAndGetVocab(entry.MediaType, body, base)
+	_, graph, err := parseVocabularyDocument(id, entry.MediaType, body, base)
 	if err != nil {
 		return VocabularyTerms{}, err
 	}
